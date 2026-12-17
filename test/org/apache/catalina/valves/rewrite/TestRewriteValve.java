@@ -16,7 +16,10 @@
  */
 package org.apache.catalina.valves.rewrite;
 
+import java.io.File;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +31,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.TesterServlet;
 import org.apache.catalina.startup.Tomcat;
@@ -180,17 +184,290 @@ public class TestRewriteValve extends TomcatBaseTest {
     }
 
     @Test
-    public void testQueryString() throws Exception {
+    public void testQueryStringTargetOnly() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?je=2", "/b/id=1", "/c/id=1", "je=2");
+    }
+
+    @Test
+    public void testQueryStringTargetOnlyQSA() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?je=2 [QSA]", "/b/id=1", "/c/id=1", "je=2");
+    }
+
+    @Test
+    public void testQueryStringTargetOnlyQSD() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?je=2 [QSD]", "/b/id=1", "/c/id=1", "je=2");
+    }
+
+    @Test
+    public void testQueryStringTargetOnlyQSAQSD() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?je=2 [QSA,QSD]", "/b/id=1", "/c/id=1", "je=2");
+    }
+
+    @Test
+    public void testQueryStringTargetOnlyQS() throws Exception {
         doTestRewrite("RewriteRule ^/b/(.*) /c?$1", "/b/id=1", "/c", "id=1");
     }
 
     @Test
+    public void testQueryStringTargetOnlyQSAQS() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c?$1 [QSA]", "/b/id=1", "/c", "id=1");
+    }
+
+    @Test
+    public void testQueryStringTargetOnlyQSDQS() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c?$1 [QSD]", "/b/id=1", "/c", "id=1");
+    }
+
+    @Test
+    public void testQueryStringTargetOnlyQSAQSDQS() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c?$1 [QSA,QSD]", "/b/id=1", "/c", "id=1");
+    }
+
+    @Test
+    public void testQueryStringSourceOnly() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1", "/b/d?id=1", "/c/d", "id=1");
+    }
+
+    @Test
+    public void testQueryStringSourceOnlyQSA() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1 [QSA]", "/b/d?id=1", "/c/d", "id=1");
+    }
+
+    @Test
+    public void testQueryStringSourceOnlyQSD() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1 [QSD]", "/b/d?id=1", "/c/d", null);
+    }
+
+    @Test
+    public void testQueryStringSourceOnlyQSAQSD() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1 [QSA,QSD]", "/b/d?id=1", "/c/d", null);
+    }
+
+    @Test
+    public void testQueryStringSourceAndTarget() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?id=1", "/b/d?je=2", "/c/d", "id=1");
+    }
+
+    @Test
+    public void testQueryStringSourceAndTargetQSA() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?id=1 [QSA]", "/b/d?je=2", "/c/d", "id=1&je=2");
+    }
+
+    @Test
+    public void testQueryStringSourceAndTargetQSD() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?id=1 [QSD]", "/b/d?je=2", "/c/d", "id=1");
+    }
+
+    @Test
+    public void testQueryStringSourceAndTargetQSAQSD() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?id=1 [QSA,QSD]", "/b/d?je=2", "/c/d", "id=1");
+    }
+
+    @Test
+    public void testQueryStringEncoded01() throws Exception {
+        doTestRewrite("RewriteCond %{QUERY_STRING} a=(.*)\nRewriteRule ^/b.*$ /%1 [QSD]", "/b?a=c", "/c", null);
+    }
+
+    @Test
+    public void testQueryStringEncoded02() throws Exception {
+        doTestRewrite("RewriteCond %{QUERY_STRING} a=(.*)\nRewriteRule ^/b.*$ /z/%1 [QSD]", "/b?a=%2e%2e%2fc%2faAbB", "/z/%2e%2e%2fc%2faAbB", null);
+    }
+
+    /*
+     * CVE-2025-55752. A rewrite rule that inserts attacker controlled data -
+     * typically taken from the query string - into the rewritten URL may add
+     * %nn encoded "../" sequences. If the rewritten URL is normalized before it
+     * is decoded, those sequences survive into the decoded URI used for mapping
+     * and the /WEB-INF/ and /META-INF/ checks are bypassed (and, where PUT is
+     * enabled, files may be written below /WEB-INF/). The rewritten URL must be
+     * decoded and then normalized.
+     */
+    @Test
+    public void testQueryStringTraversalWebInf() throws Exception {
+        // %2e%2e%2f == ../
+        doTestTraversalBlocked("/b?a=%2e%2e%2fWEB-INF%2fweb.xml", "<web-app",
+                HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    @Test
+    public void testQueryStringTraversalWebInfMixedEncoding() throws Exception {
+        doTestTraversalBlocked("/b?a=..%2fWEB-INF/web.xml", "<web-app",
+                HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    @Test
+    public void testQueryStringTraversalWebInfNotEncoded() throws Exception {
+        doTestTraversalBlocked("/b?a=../WEB-INF/web.xml", "<web-app",
+                HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    @Test
+    public void testQueryStringTraversalWebInfDoubleEncoded() throws Exception {
+        // Guards against a double decode of the rewritten URL
+        doTestTraversalBlocked("/b?a=%252e%252e%252fWEB-INF%252fweb.xml", "<web-app",
+                HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    @Test
+    public void testQueryStringTraversalAboveRoot() throws Exception {
+        // Attempts to escape the web application root are rejected
+        doTestTraversalBlocked("/b?a=%2e%2e%2f%2e%2e%2fWEB-INF%2fweb.xml", "<web-app",
+                HttpServletResponse.SC_BAD_REQUEST);
+    }
+
+    @Test
+    public void testQueryStringTraversalStaticFileAboveRoot() throws Exception {
+        doTestTraversalBlocked("/b?a=%2e%2e%2f%2e%2e%2findex.html", "Index page",
+                HttpServletResponse.SC_BAD_REQUEST);
+    }
+
+    @Test
+    public void testQueryStringTraversalNotEncodedIsNormalized() throws Exception {
+        /*
+         * Nothing is encoded here so the ".." is part of the rewritten URL and
+         * is resolved by the normalization that follows the rewrite.
+         * "/z/../index.html" therefore becomes "/index.html", a valid, publicly
+         * accessible resource *inside* the web application. The ".." never
+         * reaches the Mapper or the /WEB-INF and /META-INF checks.
+         */
+        ByteChunk res = new ByteChunk();
+        int rc = doTestTraversal("/b?a=../index.html", res);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        Assert.assertTrue(res.toString().contains("Index page"));
+    }
+
+    @Test
+    public void testQueryStringTraversalEncodedIsNormalized() throws Exception {
+        /*
+         * The decoded ".." is resolved by the normalization that follows the
+         * decoding so "/z/%2e%2e%2findex.html" is mapped to "/index.html", a
+         * valid, publicly accessible resource *inside* the web application
+         * (compare testQueryStringEncoded02). The ".." never reaches the Mapper
+         * or the /WEB-INF and /META-INF checks.
+         */
+        ByteChunk res = new ByteChunk();
+        int rc = doTestTraversal("/b?a=%2e%2e%2findex.html", res);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        Assert.assertTrue(res.toString().contains("Index page"));
+    }
+
+    @Test
+    public void testQueryStringTraversalPutWebInf() throws Exception {
+        /*
+         * Where the DefaultServlet is writable, the traversal must not allow a
+         * file to be uploaded below /WEB-INF/.
+         */
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File(getTemporaryDirectory(), "rewrite-put");
+        File webInf = new File(appDir, "WEB-INF");
+        Assert.assertTrue(webInf.isDirectory() || webInf.mkdirs());
+        addDeleteOnTearDown(appDir);
+
+        Context ctx = tomcat.addContext("", appDir.getAbsolutePath());
+
+        RewriteValve rewriteValve = new RewriteValve();
+        ctx.getPipeline().addValve(rewriteValve);
+        rewriteValve.setConfiguration("RewriteCond %{QUERY_STRING} a=(.*)\n" +
+                "RewriteRule ^/b.*$ /z/%1 [QSD]");
+
+        Wrapper w = Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        w.addInitParameter("readonly", "false");
+        ctx.addServletMappingDecoded("/", "default");
+
+        tomcat.start();
+
+        // Control. Confirm the DefaultServlet accepts uploads outside /WEB-INF/
+        // so that a rejected upload below /WEB-INF/ is meaningful.
+        int controlRc = putUrl("/control.txt", "control");
+        Assert.assertEquals(HttpServletResponse.SC_CREATED, controlRc);
+        Assert.assertTrue(new File(appDir, "control.txt").isFile());
+
+        int rc = putUrl("/b?a=%2e%2e%2fWEB-INF%2fevil.jsp", "<% out.println(\"pwned\"); %>");
+
+        Assert.assertFalse("Upload below /WEB-INF/ succeeded. Response code [" + rc + "]",
+                new File(webInf, "evil.jsp").exists());
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+    }
+
+    private int putUrl(String path, String body) throws Exception {
+        URL url = new URL("http://localhost:" + getPort() + path);
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setDoOutput(true);
+        connection.setRequestMethod("PUT");
+        try (OutputStream os = connection.getOutputStream()) {
+            os.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        int rc = connection.getResponseCode();
+        connection.disconnect();
+        return rc;
+    }
+
+    private void doTestTraversalBlocked(String request, String forbiddenContent, int expectedRc)
+            throws Exception {
+
+        ByteChunk res = new ByteChunk();
+        int rc = doTestTraversal(request, res);
+
+        String body = res.toString();
+        if (body == null) {
+            body = "";
+        }
+        Assert.assertFalse("Traversal succeeded for [" + request + "]. Response code [" + rc +
+                "], body [" + body + "]", body.contains(forbiddenContent));
+        Assert.assertEquals("Unexpected response code for [" + request + "]", expectedRc, rc);
+    }
+
+    private int doTestTraversal(String request, ByteChunk res) throws Exception {
+
+        Tomcat tomcat = getTomcatInstance();
+
+        // A real docBase is required so the DefaultServlet has something to serve
+        File appDir = new File("test/webapp");
+        Context ctx = tomcat.addContext("", appDir.getAbsolutePath());
+
+        RewriteValve rewriteValve = new RewriteValve();
+        ctx.getPipeline().addValve(rewriteValve);
+
+        // Insert the (attacker controlled) query string into the rewritten URL
+        rewriteValve.setConfiguration("RewriteCond %{QUERY_STRING} a=(.*)\n" +
+                "RewriteRule ^/b.*$ /z/%1 [QSD]");
+
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMappingDecoded("/", "default");
+
+        tomcat.start();
+
+        // Control. Confirm the DefaultServlet can serve content from the docBase
+        // so that a 404 for the traversal attempts is meaningful.
+        ByteChunk control = new ByteChunk();
+        int controlRc = getUrl("http://localhost:" + getPort() + "/index.html", control, null);
+        control.setCharset(StandardCharsets.UTF_8);
+        Assert.assertEquals(HttpServletResponse.SC_OK, controlRc);
+        Assert.assertTrue(control.toString().contains("Index page"));
+
+        int rc = getUrl("http://localhost:" + getPort() + request, res, null);
+        res.setCharset(StandardCharsets.UTF_8);
+        return rc;
+    }
+
+    @Test
     public void testQueryStringRemove() throws Exception {
-        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?", "/b/d?=1", "/c/d", null);
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?", "/b/d?id=1", "/c/d", null);
     }
 
     @Test
     public void testQueryStringRemove02() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1 [QSD]", "/b/d?id=1", "/c/d", null);
+    }
+
+    @Test
+    public void testQueryStringRemoveInvalid() throws Exception {
+        doTestRewrite("RewriteRule ^/b/(.*) /c/$1?", "/b/d?=1", "/c/d", null);
+    }
+
+    @Test
+    public void testQueryStringRemoveInvalid02() throws Exception {
         doTestRewrite("RewriteRule ^/b/(.*) /c/$1 [QSD]", "/b/d?=1", "/c/d", null);
     }
 
@@ -516,7 +793,7 @@ public class TestRewriteValve extends TomcatBaseTest {
         // https://bz.apache.org/bugzilla/show_bug.cgi?id=60116
         doTestRewrite("RewriteCond %{QUERY_STRING} a=([a-z]*) [NC]\n"
                 + "RewriteRule .* - [E=X-Test:%1]",
-                    "/c?a=aAa", "/c", null, "aAa");
+                    "/c?a=aAa", "/c", "a=aAa", "aAa");
     }
 
 
@@ -672,12 +949,16 @@ public class TestRewriteValve extends TomcatBaseTest {
             // were written into the request target
             Assert.assertEquals(400, rc);
         } else {
+            // If there is an expected URI, the request should be successful
+            Assert.assertEquals(200, rc);
             String body = res.toString();
             RequestDescriptor requestDesc = SnoopResult.parse(body);
             String requestURI = requestDesc.getRequestInfo("REQUEST-URI");
             Assert.assertEquals(expectedURI, requestURI);
 
-            if (expectedQueryString != null) {
+            if (expectedQueryString == null) {
+                Assert.assertTrue(requestDesc.getParams().isEmpty());
+            } else {
                 String queryString = requestDesc.getRequestInfo("REQUEST-QUERY-STRING");
                 Assert.assertEquals(expectedQueryString, queryString);
             }
