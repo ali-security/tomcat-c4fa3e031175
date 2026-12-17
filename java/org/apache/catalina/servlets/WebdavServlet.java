@@ -2586,6 +2586,12 @@ public class WebdavServlet extends DefaultServlet {
             }
             super.write(b, off, len);
         }
+
+        @Override
+        public synchronized void reset() {
+            size = 0;
+            super.reset();
+        }
     }
 }
 
