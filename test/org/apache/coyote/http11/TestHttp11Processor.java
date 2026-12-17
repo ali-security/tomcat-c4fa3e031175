@@ -1941,3 +1941,4 @@ public class TestHttp11Processor extends TomcatBaseTest {
         client.processRequest();
         Assert.assertTrue(client.isResponse400());
     }
+}
