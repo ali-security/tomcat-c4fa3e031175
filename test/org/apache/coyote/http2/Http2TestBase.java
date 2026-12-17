@@ -1018,9 +1018,15 @@ public abstract class Http2TestBase extends TomcatBaseTest {
         }
 
 
+        private HpackDecoder hpackDecoder;
+
         @Override
         public HpackDecoder getHpackDecoder() {
-            return new HpackDecoder(remoteSettings.getHeaderTableSize());
+            // The parser and headersStart() must share the same decoder
+            if (hpackDecoder == null) {
+                hpackDecoder = new HpackDecoder(remoteSettings.getHeaderTableSize());
+            }
+            return hpackDecoder;
         }
 
 
@@ -1062,10 +1068,10 @@ public abstract class Http2TestBase extends TomcatBaseTest {
 
 
         @Override
-        public HeaderEmitter headersStart(int streamId, boolean headersEndStream) {
+        public void headersStart(int streamId, boolean headersEndStream) {
             lastStreamId = Integer.toString(streamId);
             trace.append(lastStreamId + "-HeadersStart\n");
-            return this;
+            getHpackDecoder().setHeaderEmitter(this);
         }
 
         @Override
