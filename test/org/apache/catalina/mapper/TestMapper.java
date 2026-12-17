@@ -241,6 +241,39 @@ public class TestMapper extends LoggingBaseTest {
     }
 
     @Test
+    public void testMapHostTrailingPeriod() throws Exception {
+        // An absolute host name maps to the same host as the host name without
+        // the trailing period rather than to the default host
+        doTestMapHost("zzz.com", "blah17");
+        doTestMapHost("zzz.com.", "blah17");
+        doTestMapHost("ZZZ.COM.", "blah17");
+        doTestMapHost("qwerty.net.", "blah15");
+        doTestMapHost("foo.net.", "blah16");
+        doTestMapHost("iowejoiejfoiew_alias.", "blah7");
+        // Unknown hosts still map to the default host
+        doTestMapHost("unknown.com.", "blah3");
+        doTestMapHost(".", "blah3");
+        doTestMapHost("", "blah3");
+    }
+
+
+    private void doTestMapHost(String hostName, String expectedHost) throws Exception {
+        MappingData mappingData = new MappingData();
+        MessageBytes host = MessageBytes.newInstance();
+        host.setString(hostName);
+        MessageBytes uri = MessageBytes.newInstance();
+        uri.setString("/foo/bar/blah/bobou/foo");
+        uri.toChars();
+        uri.getCharChunk().setLimit(-1);
+
+        mapper.map(host, uri, null, mappingData);
+        Assert.assertEquals(expectedHost, mappingData.host.getName());
+        // The host name must not be modified by the mapping
+        Assert.assertEquals(hostName, host.toString());
+    }
+
+
+    @Test
     @SuppressWarnings("deprecation") // contextPath
     public void testMap() throws Exception {
         MappingData mappingData = new MappingData();
