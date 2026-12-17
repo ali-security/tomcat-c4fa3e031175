@@ -60,7 +60,12 @@ public class TestLoadBalancerDrainingValve {
                 { "///evil.example.com/test/path", "/evil.example.com/test/path" },
                 { "/;JSESSIONID=cafebabe//evil.example.com/test/path", "/evil.example.com/test/path" },
                 { "//;JSESSIONID=cafebabe/evil.example.com/test/path", "/evil.example.com/test/path" },
-                { "//", "/" } };
+                { "//", "/" },
+                // Browsers treat '\' as '/' so leading backslashes must be collapsed too
+                { "/\\evil.example.com/test/path", "/evil.example.com/test/path" },
+                { "\\/evil.example.com/test/path", "/evil.example.com/test/path" },
+                { "//\\\\evil.example.com/test/path", "/evil.example.com/test/path" },
+                { "\\\\evil.example.com/test/path", "/evil.example.com/test/path" } };
 
         List<Object[]> parameterSets = new ArrayList<>();
             for (String jkActivation : jkActivations) {
